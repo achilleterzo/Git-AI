@@ -1932,6 +1932,20 @@ ipcMain.handle('get-projects', () => projects)
 ipcMain.handle('add-project', (_, project) => { const directory = typeof project === 'string' ? project : project?.path; if (!directory) return projects; const metadata = typeof project === 'string' ? {} : project; const existing = projects.find(item => item.path === directory); if (existing) Object.assign(existing, { name: metadata.name || existing.name, icon: metadata.icon || existing.icon || findProjectIcon(directory), lastOpened: metadata.lastOpened || existing.lastOpened || 0 }); else projects.unshift({ path: directory, name: metadata.name || path.basename(directory), icon: metadata.icon || findProjectIcon(directory), lastOpened: metadata.lastOpened || 0 }); persistProjects(); return projects })
 ipcMain.handle('update-project', (_, originalPath, project) => { const index = projects.findIndex(item => item.path === originalPath); if (index < 0 || !project?.path) return projects; projects[index] = { ...projects[index], ...project }; persistProjects(); return projects })
 ipcMain.handle('remove-project', (_, directory) => { projects = projects.filter(project => project.path !== directory); persistProjects(); return projects })
+// Sends a saved project's folder to the system trash (recoverable). Only folders
+// that are in the project list are accepted, never a drive root or the home folder.
+ipcMain.handle('missing-projects', (_, directories) => (Array.isArray(directories) ? directories : []).filter(directory => typeof directory === 'string' && !fs.existsSync(directory)))
+ipcMain.handle('project-folder-exists', (_, directory) => typeof directory === 'string' && fs.existsSync(directory))
+ipcMain.handle('trash-project-folder', async (_, directory) => {
+  const target = typeof directory === 'string' ? path.resolve(directory) : ''
+  if (!target || !projects.some(project => path.resolve(project.path) === target)) throw new Error('This folder is not in the project list')
+  if (path.parse(target).root === target || target === path.resolve(os.homedir())) throw new Error('Refusing to delete a drive root or the home folder')
+  if (!fs.existsSync(target)) return { ok: true, missing: true }
+  if (currentDirectory && path.resolve(currentDirectory) === target) throw new Error('Stop watching the project before deleting its folder')
+  await shell.trashItem(target)
+  sendOperationLog(`Moved ${target} to the trash`)
+  return { ok: true }
+})
 ipcMain.handle('stop-watching', () => {
   if (watcher) watcher.close()
   if (publishTimer) { clearTimeout(publishTimer); publishTimer = null }

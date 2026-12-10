@@ -14,7 +14,7 @@ function projectName(project) {
 export default function ProjectToolbar({ directory, projects, choose, selectProject, removeProjectOption, active, stop, resume, defaultPathIcon }) {
   const currentProject = projects.find(project => project.path === directory) || (directory ? { path: directory } : null)
   const projectOptions = projects.some(project => project.path === directory) || !directory ? projects : [currentProject, ...projects]
-  const options = projectOptions.map(project => ({ value: project.path, label: projectName(project), fullPath: project.path, icon: project.icon || defaultPathIcon }))
+  const options = projectOptions.map(project => ({ value: project.path, label: projectName(project), fullPath: project.path, icon: project.icon || defaultPathIcon, missing: project.missing }))
 
   return (
     <div className="toolbar">
@@ -33,7 +33,7 @@ export default function ProjectToolbar({ directory, projects, choose, selectProj
           menuPortalTarget={document.body}
           components={{
             SingleValue: projectValue => <components.SingleValue {...projectValue}><span className="project-single-value" title={projectValue.data.fullPath}><img src={projectValue.data.icon} alt="" />{projectValue.data.label}</span></components.SingleValue>,
-            Option: projectOption => <components.Option {...projectOption}><span className="project-option-label" title={projectOption.data.fullPath}><img src={projectOption.data.icon} alt="" />{projectOption.data.label}</span><button className="project-remove" title="Remove project" onClick={event => { event.stopPropagation(); removeProjectOption(projectOption.data) }}>×</button></components.Option>,
+            Option: projectOption => <components.Option {...projectOption}><span className="project-option-label" title={projectOption.data.fullPath}><img src={projectOption.data.icon} alt="" />{projectOption.data.label}{projectOption.data.missing && <em className="project-missing-tag">Folder not found</em>}</span><button className="project-remove" title="Remove project" onClick={event => { event.stopPropagation(); removeProjectOption(projectOption.data) }}>×</button></components.Option>,
           }}
           styles={{
             container: base => ({ ...base, flex: 1, minWidth: 0 }),

@@ -14,10 +14,10 @@ export default function HomePage({ projects, directory, defaultPathIcon, choose,
         <span>New project</span>
         <small>Choose a directory</small>
       </button>
-      {sortedProjects.map(project => <div className={`home-project-card project-card ${project.path === directory ? 'active' : ''}`} key={project.path} title={project.path} onClick={() => openHomeProject(project)}>
+      {sortedProjects.map(project => <div className={`home-project-card project-card ${project.path === directory ? 'active' : ''} ${project.missing ? 'missing' : ''}`} key={project.path} title={project.path} onClick={() => openHomeProject(project)}>
         <div className="project-card-icon-row"><img src={project.icon || defaultPathIcon} alt="" /><LfsPill active={project.gitLfs === true} directory={project.path} /></div>
         <span>{projectName(project)}</span>
-        <small>Open project</small>
+        {project.missing ? <small className="project-missing-note">⚠ Folder not found</small> : <small>Open project</small>}
         <button className="project-edit-button" title="Edit project" onClick={event => { event.stopPropagation(); editProject(project) }}>Edit</button>
       </div>)}
     </div>

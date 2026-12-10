@@ -575,3 +575,9 @@ aside { position:fixed; inset:0 auto 0 0; z-index:5; height:100vh; }
 .push-summary span { flex-shrink:0 }
 .push-summary .wrap { align-items:flex-start }
 .push-summary .wrap strong { white-space:normal; overflow:visible; overflow-wrap:anywhere; line-height:1.4 }
+.project-remove-action { margin-right:auto; color:#fb7185; border-color:#5a3a40 }
+.project-remove-action:hover { border-color:#fb7185; background:#3a2a2e }
+.home-project-card.missing { border-color:#6b4a3a; }
+.home-project-card.missing img { opacity:.45; filter:grayscale(1); }
+.home-project-card small.project-missing-note { color:#f0a35e; }
+.project-missing-tag { margin-left:8px; color:#f0a35e; font-size:10px; font-style:normal; }
