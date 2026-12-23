@@ -1206,7 +1206,8 @@ ipcMain.handle('get-stashes', async () => {
   }))
 })
 ipcMain.handle('get-history', async (_, { offset = 0, limit = 15 } = {}) => {
-  if (!currentDirectory) return []
+  // `git log` fails on a branch without commits yet; that is an empty history, not an error.
+  if (!currentDirectory || !(await gitHasCommits(currentDirectory))) return []
   const output = await runGit(currentDirectory, ['log', '--skip', String(Math.max(0, Number(offset) || 0)), '-n', String(Math.min(50, Math.max(1, Number(limit) || 15))), '--date=iso-strict', '--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s%x1e'])
   const commits = output.split('\x1e').map(value => value.trim()).filter(Boolean).map(value => {
     const [hash, shortHash, author, date, message] = value.split('\x1f')
