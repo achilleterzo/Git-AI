@@ -1,3 +1,4 @@
-export default function LfsPill({ active, directory }) {
-  return <span className={`lfs-pill ${active ? 'active' : ''} ${directory ? '' : 'disabled'}`} title={active ? 'Git LFS is available' : 'Git LFS is not enabled'}>LFS</span>
+export default function LfsPill({ active }) {
+  if (!active) return null
+  return <span className="lfs-pill active" title="Git LFS is available">LFS</span>
 }
