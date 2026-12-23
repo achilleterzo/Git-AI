@@ -876,19 +876,23 @@ ipcMain.handle('checkout-repository', async (_, { directory, remote }) => {
   if (!directory || !String(remote || '').trim()) throw new Error('Enter a repository URL')
   const remoteUrl = String(remote).trim()
   sendOperationLog(`Checking out ${remoteUrl} into ${directory}`)
-  const isRepository = await ensureGitRepository(directory).then(() => true).catch(() => false)
+  if (!path.isAbsolute(directory)) throw new Error('Enter the full path of the destination folder')
+  fs.mkdirSync(directory, { recursive: true })
+  // Only the folder's own repository counts: a parent repository must never be touched.
+  const isRepository = fs.existsSync(path.join(directory, '.git'))
+  if (isRepository && await gitHasCommits(directory)) throw new Error('This folder is already a Git repository with commits. Leave the repository URL empty to open it.')
   try {
     if (isRepository) {
     sendOperationLog('The destination is already a Git repository; reconnecting the remote')
     const existingRemote = await runGit(directory, ['remote', 'get-url', 'origin'], 30000).catch(() => '')
-    if (!existingRemote) await runGit(directory, ['remote', 'add', 'origin', remoteUrl], 30000)
+    await runGit(directory, ['remote', existingRemote ? 'set-url' : 'add', 'origin', remoteUrl], 30000)
     await runGitStreaming(['-C', directory, 'fetch', '--progress', 'origin'])
     await runGit(directory, ['remote', 'set-head', 'origin', '-a'], 30000).catch(() => '')
     const remoteHead = await runGit(directory, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], 30000).catch(() => '')
     if (remoteHead.startsWith('origin/')) await runGit(directory, ['checkout', '-B', remoteHead.slice('origin/'.length), remoteHead], 30000)
     } else if (isDirectoryEmpty(directory)) {
       sendOperationLog('Destination is empty; running git clone')
-      await runGitStreaming(['clone', '--progress', remoteUrl, directory])
+      await runGitStreaming(['clone', '--progress', '--', remoteUrl, directory])
     } else {
       sendOperationLog('Destination is not a repository; initializing it for remote checkout')
       await runGit(directory, ['init'], 30000)
