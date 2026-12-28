@@ -78,7 +78,7 @@ contextBridge.exposeInMainWorld('directoryAPI', {
   trackLfs: (pattern) => ipcRenderer.invoke('track-lfs', pattern),
   untrackLfs: (pattern) => ipcRenderer.invoke('untrack-lfs', pattern),
   setLfsEnabled: (directory, enabled) => ipcRenderer.invoke('set-lfs-enabled', { directory, enabled }),
-  unstashFiles: (ref, files) => ipcRenderer.invoke('unstash-files', { ref, files }),
+  unstashFiles: (ref, files, mode) => ipcRenderer.invoke('unstash-files', { ref, files, mode }),
   revertFiles: (files) => ipcRenderer.invoke('revert-files', files),
   getProjects: () => ipcRenderer.invoke('get-projects'),
   addProject: (project) => ipcRenderer.invoke('add-project', project),
