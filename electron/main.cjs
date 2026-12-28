@@ -6,6 +6,7 @@ const http = require('http')
 const https = require('https')
 const fs = require('fs')
 const path = require('path')
+const { listStashFiles, restoreStashFiles } = require('./stash.cjs')
 
 let win
 let watcher
@@ -605,6 +606,8 @@ async function gitDiffForFile(directory, file, hasCommits = null) {
   ])
   return [cached, workingTree].filter(Boolean).join('\n') || 'No diff available for this file.'
 }
+// Git runner for the stash helpers (see stash.cjs).
+const stashGit = directory => (args, env) => runGitWithEnv(directory, args, env, 60000)
 function runGitWithEnv(directory, args, env, timeout = 120000) {
   return new Promise((resolve, reject) => execFile('git', ['-C', directory, ...args], { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...env } }, (error, stdout, stderr) => error ? reject(new Error(stderr.trim() || stdout.trim() || error.message)) : resolve(stdout.trim())))
 }
@@ -1205,7 +1208,7 @@ ipcMain.handle('get-stashes', async () => {
   const entries = list.split(/\r?\n/).filter(Boolean)
   return Promise.all(entries.map(async line => {
     const [ref, date, ...messageParts] = line.split('|')
-    const files = await new Promise(resolve => execFile('git', ['-C', currentDirectory, 'stash', 'show', '--name-only', '--format=', ref], { windowsHide: true, timeout: 30000, maxBuffer: 8 * 1024 * 1024 }, (_, stdout) => resolve(stdout.split(/\r?\n/).filter(Boolean))))
+    const files = await listStashFiles(stashGit(currentDirectory), ref).catch(() => [])
     return { ref, date, message: messageParts.join('|'), files }
   }))
 })
@@ -1831,43 +1834,13 @@ ipcMain.handle('merge-stashes', async (_, { refs, message } = {}) => {
   await publish('stash-merge')
   return { ok: true }
 })
-ipcMain.handle('unstash-files', async (_, { ref, files } = {}) => {
+ipcMain.handle('unstash-files', async (_, { ref, files, mode } = {}) => {
   if (!currentDirectory || !ref) throw new Error('No stash selected')
-  const selected = Array.isArray(files) ? files.filter(file => typeof file === 'string' && file && !file.includes('..')) : []
+  const selected = Array.isArray(files) ? files.filter(file => typeof file === 'string' && file && !file.split('/').includes('..')) : []
   if (!selected.length) throw new Error('Select at least one stash file')
-  const indexPath = path.join(os.tmpdir(), `pulse-stash-index-${Date.now()}-${Math.random().toString(16).slice(2)}`)
-  try {
-    const stashHash = await runGit(currentDirectory, ['rev-parse', ref])
-    const baseHash = await runGit(currentDirectory, ['rev-parse', `${stashHash}^1`])
-    const indexParent = await runGit(currentDirectory, ['rev-parse', `${stashHash}^2`])
-    const message = await runGit(currentDirectory, ['show', '-s', '--format=%s', stashHash])
-    const stashFiles = (await runGit(currentDirectory, ['stash', 'show', '--include-untracked', '--name-only', '--format=', ref])).split(/\r?\n/).filter(Boolean)
-    await runGit(currentDirectory, ['restore', `--source=${ref}`, '--worktree', '--', ...selected], 60000)
-    if (stashFiles.length > 0 && stashFiles.every(file => selected.includes(file))) {
-      await runGit(currentDirectory, ['stash', 'drop', ref], 60000)
-      await publish('stash-files-restore')
-      return { ok: true, emptied: true }
-    }
-    await runGitWithEnv(currentDirectory, ['read-tree', `${stashHash}^{tree}`], { GIT_INDEX_FILE: indexPath })
-    for (const file of selected) {
-      const baseEntry = await runGit(currentDirectory, ['ls-tree', baseHash, '--', file])
-      if (!baseEntry) await runGitWithEnv(currentDirectory, ['update-index', '--force-remove', '--', file], { GIT_INDEX_FILE: indexPath })
-      else {
-        const [mode, , object] = baseEntry.split(/\s+/)
-        await runGitWithEnv(currentDirectory, ['update-index', '--add', '--cacheinfo', `${mode},${object},${file}`], { GIT_INDEX_FILE: indexPath })
-      }
-    }
-    const newTree = await runGitWithEnv(currentDirectory, ['write-tree'], { GIT_INDEX_FILE: indexPath })
-    const newStash = await runGit(currentDirectory, ['commit-tree', newTree, '-p', baseHash, '-p', indexParent, '-m', message])
-    await runGit(currentDirectory, ['stash', 'store', '-m', message, newStash])
-    const stashEntries = (await runGit(currentDirectory, ['stash', 'list', '--format=%H'])).split(/\r?\n/).filter(Boolean)
-    const oldIndex = stashEntries.indexOf(stashHash)
-    if (oldIndex >= 0) await runGit(currentDirectory, ['stash', 'drop', `stash@{${oldIndex}}`])
-    await publish('stash-files-restore')
-    return { ok: true }
-  } finally {
-    try { fs.unlinkSync(indexPath) } catch {}
-  }
+  const result = await restoreStashFiles(stashGit(currentDirectory), ref, selected, { mode })
+  await publish('stash-files-restore')
+  return { ok: !result.blocked, ...result }
 })
 ipcMain.handle('delete-stash', async (_, ref) => {
   if (!currentDirectory || !ref) throw new Error('No stash selected')
