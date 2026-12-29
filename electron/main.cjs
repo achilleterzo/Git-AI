@@ -7,6 +7,7 @@ const https = require('https')
 const fs = require('fs')
 const path = require('path')
 const { listStashFiles, restoreStashFiles } = require('./stash.cjs')
+const { createWorkflowStore, createWorkflowRunner } = require('./workflows.cjs')
 
 let win
 let watcher
@@ -23,6 +24,10 @@ let terminalSession = 0
 let lastDirectoryDialogPath = ''
 let ollamaCloudSessionApiKey = ''
 const pendingOperationLogs = []
+let workflowStore
+let workflowRunner
+// Project whose pull stopped on conflicts: finishing that merge still completes a pull.
+let conflictedPull = ''
 const fileIndexCache = new Map()
 const FILE_INDEX_DEBOUNCE_MS = 250
 
@@ -117,6 +122,37 @@ function saveSettings(settings) {
   fs.writeFileSync(settingsPath(), JSON.stringify(aiSettings, null, 2))
   return aiSettings
 }
+
+function createWorkflows() {
+  workflowStore = createWorkflowStore(path.join(app.getPath('userData'), 'workflows.json'))
+  workflowRunner = createWorkflowRunner({
+    onChange: runs => sendRenderer('workflow-runs', runs),
+    onLog: sendOperationLog,
+    onFinish: run => {
+      try { workflowStore.setLastRun(run.project, run.workflowId, { status: run.status, exitCode: run.exitCode, at: run.at }) } catch (error) { serviceLog('ERROR', '[Workflows] could not save the result', error) }
+      if (run.project === currentDirectory) schedulePublish('workflow')
+    }
+  })
+}
+
+async function workflowContext(directory, event) {
+  const [branch, commit] = await Promise.all([gitCurrentBranch(directory).catch(() => ''), runGit(directory, ['rev-parse', 'HEAD']).catch(() => '')])
+  return { event, branch: String(branch || '').trim(), commit: String(commit || '').trim() }
+}
+
+// Never fails the Git operation that raised the event.
+async function emitWorkflowEvent(event, directory) {
+  try {
+    const workflows = workflowStore.list(directory).filter(workflow => workflow.event === event && workflow.mode !== 'never')
+    if (!workflows.length) return
+    const context = await workflowContext(directory, event)
+    for (const workflow of workflows) workflowRunner.enqueue(directory, workflow, context, { confirm: workflow.mode === 'ask' })
+  } catch (error) {
+    serviceLog('ERROR', `[Workflows] ${event} could not start`, error)
+  }
+}
+
+const gitHead = directory => runGit(directory, ['rev-parse', 'HEAD']).catch(() => '')
 
 function shellCommand() {
   if (process.platform === 'win32') return { file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command'], label: 'PS' }
@@ -1481,6 +1517,7 @@ ipcMain.handle('commit-selected', async (_, { files, message, amend = false }) =
   // Refreshing Git status can still be expensive in a large repository. The
   // commit is complete, so let the renderer continue while the refresh runs.
   void publish('post-commit')
+  void emitWorkflowEvent('PostCommit', currentDirectory)
   return { ok: true, output: String(output || '') }
 })
 ipcMain.handle('commit-planned', async (_, plan) => {
@@ -1507,6 +1544,7 @@ ipcMain.handle('commit-planned', async (_, plan) => {
     return { ok: false, commits: committed, error: error.message }
   }
   void publish('post-commit')
+  void emitWorkflowEvent('PostCommit', currentDirectory)
   return { ok: true, commits: committed }
 })
 ipcMain.handle('move-selected', async (_, { files } = {}) => {
@@ -1562,8 +1600,36 @@ async function runGitRemoteTag(tagName) {
   sendOperationLog(`Pushing tag ${tagName} completed`)
   return output || `Tag ${tagName} pushed`
 }
-ipcMain.handle('git-pull', async () => { const result = await runGitRemote('pull'); await publish('git-pull'); return result })
-ipcMain.handle('git-push', async () => { const result = await runGitRemote('push'); await publish('git-push'); return result })
+ipcMain.handle('git-pull', async () => {
+  const directory = currentDirectory
+  const before = directory ? await gitHead(directory) : ''
+  conflictedPull = ''
+  let result
+  try {
+    result = await runGitRemote('pull')
+  } catch (error) {
+    if (directory && (await gitMergeState(directory)).merging) conflictedPull = directory
+    throw error
+  }
+  await publish('git-pull')
+  if (before !== await gitHead(directory)) void emitWorkflowEvent('PostPull', directory)
+  return result
+})
+ipcMain.handle('git-push', async () => {
+  const directory = currentDirectory
+  // Where the remote branch was, so that a push with nothing to send raises no event.
+  const remoteHead = async () => {
+    const upstream = await runGit(directory, ['rev-parse', '@{u}']).catch(() => '')
+    if (upstream) return upstream
+    const branch = String(await gitCurrentBranch(directory) || '').trim()
+    return runGit(directory, ['rev-parse', '--verify', `refs/remotes/origin/${branch}`]).catch(() => '')
+  }
+  const before = directory ? await remoteHead() : ''
+  const result = await runGitRemote('push')
+  await publish('git-push')
+  if (before !== await remoteHead()) void emitWorkflowEvent('PostPush', directory)
+  return result
+})
 async function gitMergeState(directory) {
   const merging = await runGit(directory, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).then(() => true).catch(() => false)
   if (!merging) return { merging: false, conflicts: [], source: '' }
@@ -1618,6 +1684,7 @@ ipcMain.handle('git-merge', async (_, { source, stash = false } = {}) => {
   if (stashed) stashKept = !(await runGit(directory, ['stash', 'pop'], 60000).then(() => true).catch(() => false))
   sendOperationLog(`Merge of ${sourceName} completed`)
   await publish('git-merge')
+  if (!/already up to date/i.test(output)) void emitWorkflowEvent('PostMerge', directory)
   return { status: /already up to date/i.test(output) ? 'up-to-date' : 'merged', conflicts: [], stashKept }
 })
 ipcMain.handle('merge-resolve-file', async (_, { file, side } = {}) => {
@@ -1635,6 +1702,7 @@ ipcMain.handle('merge-resolve-file', async (_, { file, side } = {}) => {
 ipcMain.handle('merge-abort', async () => {
   if (!currentDirectory) throw new Error('No directory selected')
   await runGit(currentDirectory, ['merge', '--abort'])
+  conflictedPull = ''
   sendOperationLog('Merge aborted')
   await publish('merge-abort')
   return { ok: true }
@@ -1647,6 +1715,8 @@ ipcMain.handle('merge-continue', async () => {
   await runGit(currentDirectory, ['commit', '--no-edit'])
   sendOperationLog('Merge completed')
   await publish('merge-continue')
+  void emitWorkflowEvent(conflictedPull === currentDirectory ? 'PostPull' : 'PostMerge', currentDirectory)
+  conflictedPull = ''
   return { ok: true }
 })
 ipcMain.handle('get-branches', async () => {
@@ -1924,6 +1994,42 @@ ipcMain.handle('trash-project-folder', async (_, directory) => {
   sendOperationLog(`Moved ${target} to the trash`)
   return { ok: true }
 })
+// Workflows work on any saved project, also while its monitor is stopped.
+function workflowProject(directory) {
+  if (directory && (directory === currentDirectory || projects.some(project => project.path === directory))) return directory
+  throw new Error('No project selected')
+}
+const workflowFilter = [{ name: 'Pulse workflows', extensions: ['json'] }]
+ipcMain.handle('workflows-list', (_, directory) => workflowStore.list(workflowProject(directory)))
+ipcMain.handle('workflows-save', (_, { directory, workflow } = {}) => workflowStore.save(workflowProject(directory), workflow))
+ipcMain.handle('workflows-delete', (_, { directory, id } = {}) => { workflowRunner.stop(id); return workflowStore.remove(workflowProject(directory), id) })
+ipcMain.handle('workflows-move', (_, { from, to } = {}) => { if (from && to) workflowStore.move(from, to); return true })
+ipcMain.handle('workflows-runs', () => workflowRunner.snapshot())
+ipcMain.handle('workflows-run', async (_, { directory, id } = {}) => {
+  const project = workflowProject(directory)
+  const workflow = workflowStore.list(project).find(item => item.id === id)
+  if (!workflow) throw new Error('Workflow not found')
+  workflowRunner.enqueue(project, workflow, await workflowContext(project, 'Manual'))
+  return true
+})
+ipcMain.handle('workflows-answer', (_, { runId, accept } = {}) => { workflowRunner.answer(runId, accept === true); return true })
+ipcMain.handle('workflows-stop', (_, id) => { workflowRunner.stop(id); return true })
+ipcMain.handle('workflows-export', async (_, directory) => {
+  const project = workflowProject(directory)
+  const text = workflowStore.exportText(project)
+  const result = await dialog.showSaveDialog(win, { defaultPath: `${path.basename(project)}-workflows.json`, filters: workflowFilter })
+  if (result.canceled || !result.filePath) return null
+  fs.writeFileSync(result.filePath, text)
+  return result.filePath
+})
+ipcMain.handle('workflows-import', async (_, directory) => {
+  const project = workflowProject(directory)
+  const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: workflowFilter })
+  if (result.canceled || !result.filePaths[0]) return null
+  if (fs.statSync(result.filePaths[0]).size > 1024 * 1024) throw new Error('The file is too large to be a workflows export')
+  return workflowStore.importText(project, fs.readFileSync(result.filePaths[0], 'utf8'))
+})
+
 ipcMain.handle('stop-watching', () => {
   if (watcher) watcher.close()
   if (publishTimer) { clearTimeout(publishTimer); publishTimer = null }
@@ -1934,5 +2040,6 @@ ipcMain.handle('stop-watching', () => {
   return { ok: true }
 })
 
-app.whenReady().then(() => { aiSettings = loadSettings(); projects = loadProjects(); lastDirectoryDialogPath = loadDialogState().lastDirectoryDialogPath || ''; createWindow(); buildMenu() })
+app.whenReady().then(() => { aiSettings = loadSettings(); projects = loadProjects(); lastDirectoryDialogPath = loadDialogState().lastDirectoryDialogPath || ''; createWorkflows(); createWindow(); buildMenu() })
+app.on('before-quit', () => workflowRunner?.stopAll())
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

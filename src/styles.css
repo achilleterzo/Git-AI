@@ -581,3 +581,19 @@ aside { position:fixed; inset:0 auto 0 0; z-index:5; height:100vh; }
 .home-project-card.missing img { opacity:.45; filter:grayscale(1); }
 .home-project-card small.project-missing-note { color:#f0a35e; }
 .project-missing-tag { margin-left:8px; color:#f0a35e; font-size:10px; font-style:normal; }
+
+.workflow-nav-icon { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239da4ad' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z'/%3E%3C/svg%3E"); }
+.workflow-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.workflow-actions button, .workflow-head button { padding:6px 12px; font-size:11px; }
+.workflow-actions button:disabled { opacity:.45; cursor:not-allowed; }
+.workflow-card { display:flex; flex-direction:column; gap:10px; }
+.workflow-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.workflow-title { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
+.workflow-badge { padding:3px 8px; border:1px solid #454b51; border-radius:999px; color:#aeb7bd; font-size:9px; font-weight:800; letter-spacing:.8px; }
+.workflow-badge.succeeded { border-color:#4b716d; color:#5eead4; }
+.workflow-badge.failed { border-color:#754650; color:#fb9aa8; }
+.workflow-badge.running, .workflow-badge.queued, .workflow-badge.awaiting { border-color:#7a6338; color:#f0c674; }
+.workflow-card pre { margin:0; max-height:220px; overflow:auto; padding:10px 12px; border-radius:7px; background:#17191c; color:#c5d0d5; font:11px/1.5 ui-monospace,monospace; white-space:pre-wrap; word-break:break-word; }
+.workflow-card summary { color:#9aa1aa; font-size:11px; cursor:pointer; }
+.modal .workflow-script-input { min-height:140px; font:12px/1.5 ui-monospace,monospace; }
+.workflow-script-preview { display:block; max-height:180px; overflow:auto; white-space:pre-wrap; font:11px/1.5 ui-monospace,monospace; }
