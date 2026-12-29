@@ -85,7 +85,7 @@ export default function WorkflowsPage({ directory, projects, choose, selectProje
               <div className="workflow-actions">
                 {busy
                   ? <button className="ghost" onClick={() => attempt(() => window.directoryAPI.stopWorkflow(workflow.id))}>Stop</button>
-                  : <button className="primary" onClick={() => attempt(() => window.directoryAPI.runWorkflow(directory, workflow.id))}>Esegui ora</button>}
+                  : <button className="primary" onClick={() => attempt(() => window.directoryAPI.runWorkflow(directory, workflow.id))}>Run now</button>}
                 <button className="ghost" onClick={() => setDraft({ ...workflow })}>Edit</button>
                 <button className="ghost" onClick={() => setDeleteTarget(workflow)}>Delete</button>
               </div>
