@@ -1,0 +1,4 @@
+// Dark theme shared by the react-select dropdowns inside modals.
+const selectStyles = { container: base => ({ ...base, width: '100%' }), control: base => ({ ...base, minHeight: 38, background: '#17191c', border: '1px solid #454b51', boxShadow: 'none' }), valueContainer: base => ({ ...base, padding: '0 10px' }), menuPortal: base => ({ ...base, zIndex: 100 }), menu: base => ({ ...base, background: '#24272a', color: '#f3f4f6' }), menuList: base => ({ ...base, background: '#24272a', padding: 4 }), option: (base, state) => ({ ...base, background: state.isFocused ? '#343a3f' : '#24272a', color: '#f3f4f6', cursor: 'pointer' }), singleValue: base => ({ ...base, color: '#edf0f2' }), input: base => ({ ...base, color: '#edf0f2' }), placeholder: base => ({ ...base, color: '#89939a' }) }
+
+export default selectStyles

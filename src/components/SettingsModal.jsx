@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import Select from 'react-select'
+import selectStyles from './selectStyles'
 import ollamaLogo from '../../assets/provider-logos/ollama.svg'
 import codexLogo from '../../assets/provider-logos/codex.svg'
 import claudeCodeLogo from '../../assets/provider-logos/claude-code.svg'
 
-const selectStyles = { container: base => ({ ...base, width: '100%' }), control: base => ({ ...base, minHeight: 38, background: '#17191c', border: '1px solid #454b51', boxShadow: 'none' }), valueContainer: base => ({ ...base, padding: '0 10px' }), menuPortal: base => ({ ...base, zIndex: 100 }), menu: base => ({ ...base, background: '#24272a', color: '#f3f4f6' }), menuList: base => ({ ...base, background: '#24272a', padding: 4 }), option: (base, state) => ({ ...base, background: state.isFocused ? '#343a3f' : '#24272a', color: '#f3f4f6', cursor: 'pointer' }), singleValue: base => ({ ...base, color: '#edf0f2' }), input: base => ({ ...base, color: '#edf0f2' }), placeholder: base => ({ ...base, color: '#89939a' }) }
 const providers = [{ value: 'ollama', label: 'Ollama', description: 'Local HTTP service' }, { value: 'ollama-cloud', label: 'Ollama Cloud', description: 'Hosted API with API key' }, { value: 'codex', label: 'Codex', description: 'Native CLI with ChatGPT OAuth' }, { value: 'claude', label: 'Claude', description: 'Native CLI with Claude OAuth' }]
 const languages = ['English', 'Italian', 'Spanish', 'French', 'German', 'Portuguese', 'Chinese', 'Japanese'].map(language => ({ value: language, label: language }))
 const reasoningOptions = [{ value: 'instant', label: 'Instant' }, { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }]
