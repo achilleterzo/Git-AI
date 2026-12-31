@@ -3,21 +3,29 @@ const os = require('node:os')
 const path = require('node:path')
 const { spawn, execFile } = require('node:child_process')
 
-// Workflows are shell scripts tied to a Git event of one project. They live in the application
+// Workflows are shell scripts tied to one or more Git events of a project. They live in the application
 // data, never inside the repository, so cloning a repository cannot bring along commands to run.
 
-const EVENTS = ['PostCommit', 'PostPush', 'PostPull', 'PostMerge']
+const EVENTS = ['PostCommit', 'PostPush', 'PostPull', 'PostMerge', 'PostTag', 'PostTagPush', 'PostCheckout']
 const MODES = ['ask', 'always', 'never']
 const EXPORT_FORMAT = 'pulse-workflows'
 const OUTPUT_LIMIT = 64 * 1024
+
+// Workflows saved or exported before multiple events carry a single `event`.
+function upgrade({ event, events, ...item }) {
+  return { ...item, events: Array.isArray(events) ? events : [event].filter(Boolean) }
+}
 
 function normalize(value = {}) {
   const name = String(value.name || '').trim()
   const script = String(value.script || '').replace(/\r\n/g, '\n')
   if (!name) throw new Error('Give the workflow a name')
-  if (!EVENTS.includes(value.event)) throw new Error(`Unknown workflow event: ${value.event}`)
+  const events = [...new Set(upgrade(value).events)]
+  if (!events.length) throw new Error(`Workflow "${name}" has no event`)
+  const unknown = events.find(event => !EVENTS.includes(event))
+  if (unknown) throw new Error(`Unknown workflow event: ${unknown}`)
   if (!script.trim()) throw new Error(`Workflow "${name}" has no script`)
-  return { name, event: value.event, script, mode: MODES.includes(value.mode) ? value.mode : 'ask' }
+  return { name, events, script, mode: MODES.includes(value.mode) ? value.mode : 'ask', runUnchanged: value.runUnchanged === true }
 }
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -34,10 +42,10 @@ function createWorkflowStore(filePath) {
     fs.writeFileSync(`${filePath}.tmp`, JSON.stringify(data, null, 2))
     fs.renameSync(`${filePath}.tmp`, filePath)
   }
-  const list = project => read()[project] || []
+  const list = project => (read()[project] || []).map(upgrade)
   const update = (project, change) => {
     const data = read()
-    data[project] = change(data[project] || [])
+    data[project] = change((data[project] || []).map(upgrade))
     write(data)
     return data[project]
   }
@@ -60,19 +68,19 @@ function createWorkflowStore(filePath) {
       write(data)
     },
     exportText(project) {
-      const workflows = list(project).map(({ name, event, script, mode }) => ({ name, event, script, mode }))
+      const workflows = list(project).map(({ name, events, script, mode, runUnchanged = false }) => ({ name, events, script, mode, runUnchanged }))
       if (!workflows.length) throw new Error('There are no workflows to export')
-      return `${JSON.stringify({ format: EXPORT_FORMAT, version: 1, workflows }, null, 2)}\n`
+      return `${JSON.stringify({ format: EXPORT_FORMAT, version: 2, workflows }, null, 2)}\n`
     },
     importText(project, text) {
       let payload
       try { payload = JSON.parse(String(text).replace(/^\uFEFF/, '')) } catch { throw new Error('The file is not valid JSON') }
       if (payload?.format !== EXPORT_FORMAT || !Array.isArray(payload.workflows)) throw new Error('This is not a Pulse workflows export')
-      if (payload.version !== 1) throw new Error('This export was made by a newer version of Pulse')
+      if (![1, 2].includes(payload.version)) throw new Error('This export was made by a newer version of Pulse')
       // Validated as a whole before anything is written.
       const incoming = payload.workflows.map(normalize)
       const result = { added: 0, skipped: 0, downgraded: 0 }
-      const key = item => JSON.stringify([item.name, item.event, item.script])
+      const key = item => JSON.stringify([item.name, [...item.events].sort(), item.script])
       update(project, items => {
         const known = new Set(items.map(key))
         const next = [...items]
@@ -151,7 +159,7 @@ function createWorkflowRunner({ onChange = () => {}, onLog = () => {}, onFinish 
     try {
       if (!fs.existsSync(run.project)) throw new Error(`The project folder does not exist: ${run.project}`)
       command = scriptCommand(run.workflow.script)
-      const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', PULSE_EVENT: run.context.event, PULSE_BRANCH: run.context.branch || '', PULSE_COMMIT: run.context.commit || '' }
+      const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', PULSE_EVENT: run.context.event, PULSE_BRANCH: run.context.branch || '', PULSE_COMMIT: run.context.commit || '', PULSE_TAG: run.context.tag || '' }
       run.child = spawn(command.file, command.args, { cwd: run.project, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
       run.child.stdout.on('data', append)
       run.child.stderr.on('data', append)
@@ -171,7 +179,8 @@ function createWorkflowRunner({ onChange = () => {}, onLog = () => {}, onFinish 
   return {
     snapshot,
     enqueue(project, workflow, context, { confirm = false } = {}) {
-      const pending = [current, ...queue].some(run => run && run.project === project && run.workflow.id === workflow.id)
+      // The same workflow can be queued once for each of its events and tags.
+      const pending = [current, ...queue].some(run => run && run.project === project && run.workflow.id === workflow.id && run.context.event === context.event && run.context.tag === context.tag)
       if (pending) return onLog(`Workflow "${workflow.name}" is already running or queued`)
       finished.delete(workflow.id)
       queue.push({ runId: newId(), project, workflow: { ...workflow }, context, status: confirm ? 'awaiting' : 'queued', output: '', exitCode: null, at: null })
@@ -185,8 +194,7 @@ function createWorkflowRunner({ onChange = () => {}, onLog = () => {}, onFinish 
       pump()
     },
     stop(workflowId) {
-      const index = queue.findIndex(run => run.workflow.id === workflowId)
-      if (index >= 0) queue.splice(index, 1)
+      for (let index = queue.length - 1; index >= 0; index -= 1) if (queue[index].workflow.id === workflowId) queue.splice(index, 1)
       if (current?.workflow.id === workflowId) { current.stopped = true; killTree(current.child) }
       pump()
     },

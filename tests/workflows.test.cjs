@@ -11,7 +11,7 @@ function folder(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   return root
 }
-const workflow = { name: 'Deploy', event: 'PostPush', script: 'echo one', mode: 'always' }
+const workflow = { name: 'Deploy', events: ['PostPush'], script: 'echo one', mode: 'always' }
 
 function runner() {
   const waiting = []
@@ -28,7 +28,7 @@ test('saves, edits and removes workflows per project', t => {
   store.move('a', 'b')
   assert.equal(store.list('b')[0].name, 'Renamed')
   assert.deepEqual(store.remove('b', saved.id), [])
-  assert.throws(() => store.save('a', { ...workflow, event: 'PreCommit' }), /Unknown workflow event/)
+  assert.throws(() => store.save('a', { ...workflow, events: ['PreCommit'] }), /Unknown workflow event/)
 })
 
 test('exports and imports, never importing as "always" and skipping duplicates', t => {
@@ -83,4 +83,52 @@ test('stops a running workflow together with what it started', async t => {
   instance.enqueue(folder(t), { id: '1', name: 'w', script: 'node -e "setTimeout(()=>{}, 60000)"' }, { event: 'Manual' })
   setTimeout(() => instance.stop('1'), 1500)
   assert.equal((await done).status, 'stopped')
+})
+
+test('accepts the tag and checkout events and passes the tag to the script', async t => {
+  const root = folder(t)
+  const store = createWorkflowStore(path.join(root, 'workflows.json'))
+  for (const event of ['PostTag', 'PostTagPush', 'PostCheckout']) store.save('a', { ...workflow, name: event, events: [event] })
+  assert.equal(store.list('a').length, 3)
+  const { instance, finished } = runner()
+  const done = finished()
+  const script = process.platform === 'win32' ? 'Write-Output $env:PULSE_TAG' : 'echo "$PULSE_TAG"'
+  instance.enqueue(root, { ...workflow, id: 'tag', events: ['PostTag'], script }, { event: 'PostTag', tag: 'v9.9.9' })
+  const run = await done
+  assert.equal(run.status, 'succeeded')
+  assert.match(run.output, /v9\.9\.9/)
+})
+
+test('keeps several events and reads workflows saved with a single one', t => {
+  const file = path.join(folder(t), 'workflows.json')
+  fs.writeFileSync(file, JSON.stringify({ a: [{ id: 'old', name: 'Old', event: 'PostPull', script: 'echo 1', mode: 'ask' }] }))
+  const store = createWorkflowStore(file)
+  assert.deepEqual(store.list('a')[0].events, ['PostPull'])
+  const [saved] = store.save('a', { ...store.list('a')[0], events: ['PostTag', 'PostTagPush', 'PostTag'] })
+  assert.deepEqual(saved.events, ['PostTag', 'PostTagPush'])
+  assert.equal('event' in saved, false)
+  assert.throws(() => store.save('a', { ...saved, events: [] }), /has no event/)
+  const old = JSON.stringify({ format: 'pulse-workflows', version: 1, workflows: [{ name: 'Imported', event: 'PostMerge', script: 'echo 2' }] })
+  assert.equal(store.importText('a', old).added, 1)
+  assert.deepEqual(store.list('a')[1].events, ['PostMerge'])
+})
+
+test('queues a workflow once for each event while an earlier run is pending', async t => {
+  const root = folder(t)
+  const { instance } = runner()
+  const item = { id: 'multi', name: 'multi', script: 'echo 1' }
+  for (const event of ['PostTag', 'PostTagPush', 'PostTag']) instance.enqueue(root, item, { event, tag: 'v1' }, { confirm: true })
+  assert.deepEqual(instance.snapshot().map(run => run.event), ['PostTag', 'PostTagPush'])
+  instance.stop('multi')
+  assert.deepEqual(instance.snapshot(), [])
+})
+
+test('stores the run-without-changes switch, off unless asked, and exports it', t => {
+  const root = folder(t)
+  const store = createWorkflowStore(path.join(root, 'workflows.json'))
+  assert.equal(store.save('a', workflow)[0].runUnchanged, false)
+  store.save('a', { ...store.list('a')[0], runUnchanged: true })
+  const target = createWorkflowStore(path.join(root, 'target.json'))
+  target.importText('b', store.exportText('a'))
+  assert.equal(target.list('b')[0].runUnchanged, true)
 })
