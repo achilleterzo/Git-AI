@@ -55,6 +55,9 @@
       ],
       "icon": "assets/pulse-git-ai.png"
     },
+    "nsis": {
+      "include": "build/installer.nsh"
+    },
     "mac": {
       "target": [
         "dmg"
