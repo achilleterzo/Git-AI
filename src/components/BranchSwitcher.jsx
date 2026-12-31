@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import useDismiss from './useDismiss'
 
 export default function BranchSwitcher({ directory, currentBranch, onSwitch }) {
   const [open, setOpen] = useState(false)
@@ -8,6 +9,8 @@ export default function BranchSwitcher({ directory, currentBranch, onSwitch }) {
   const [remoteInput, setRemoteInput] = useState('')
   const [remoteBusy, setRemoteBusy] = useState(false)
   const [renameInput, setRenameInput] = useState('')
+  const close = useCallback(() => setOpen(false), [])
+  const switcherRef = useDismiss(open, close)
 
   async function openSwitcher() {
     if (!directory) return
@@ -59,7 +62,7 @@ export default function BranchSwitcher({ directory, currentBranch, onSwitch }) {
   const baseOptions = [...branches.local.filter(branch => !(branches.unborn && branch === currentBranch)), ...branches.remote]
 
   return (
-    <div className="branch-switcher">
+    <div ref={switcherRef} className="branch-switcher">
       <button type="button" className="branch-pill" disabled={!directory} onClick={openSwitcher} aria-expanded={open}>
         {currentBranch || 'No branch'} <span className="branch-chevron" aria-hidden="true" />
       </button>
