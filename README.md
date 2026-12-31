@@ -53,6 +53,12 @@ Pulse tracks:
 
 Repositories can also be initialized directly from Pulse or checked out from a remote URL.
 
+### Projects
+
+Each project has a name and an icon. A new project can point at an existing folder, or take a repository URL: Pulse then checks it out directly into the project path (no extra subfolder is created).
+
+Projects whose folder was moved or deleted are flagged. When removing a project you can also move its folder to the system trash.
+
 ![Pulse home](screenshots/Home.png)
 
 ### AI-assisted commits
@@ -81,9 +87,24 @@ Commit
 
 Commit amend is also supported for the latest local commit.
 
+From the same view you can:
+
+- commit and push in one step
+- let AI split the selected files into several planned commits, and review them before committing
+- record a move, by selecting one deleted and one added file
+- revert or discard changes
+- add files, folders or extensions to `.gitignore`, and stop tracking what is now ignored
+- undo a commit that has not been pushed yet, keeping its changes
+
 ### Branch management
 
-Switch between local and remote branches directly from the repository toolbar.
+Switch between local and remote branches directly from the repository toolbar, create or rename a branch and connect the `origin` remote.
+
+The Branches view adds:
+
+- fetch, checkout of remote branches and deletion of merged local branches
+- merge, with conflict resolution (keep mine, take theirs, or mark a manually edited file as resolved), then complete or abort
+- **Branch from changes**: move uncommitted work to a new branch started from the branch you choose, with an AI-suggested name
 
 Pulse can also stash current changes before switching branches, making it easier to recover work started on the wrong branch.
 
@@ -104,6 +125,8 @@ Supported operations include:
 - AI-generated messages for merged stashes
 - delete individual or multiple stashes
 
+When uncommitted changes are in the way of restoring selected files, Pulse asks what to do instead of overwriting them: set them aside in a new stash, or merge.
+
 This makes stashes usable as temporary structured work rather than a collection of anonymous `WIP on branch` entries.
 
 ![Stash management](screenshots/Stash.png)
@@ -119,6 +142,7 @@ Pulse supports:
 - tag creation
 - annotated tags
 - tag publishing
+- moving a tag to another commit, optionally force-pushing it
 - local tag deletion
 - amend of the latest commit message
 - release tag generation
@@ -126,6 +150,28 @@ Pulse supports:
 When AI is enabled, Pulse can analyze changes since the previous release and propose a release tag and release message.
 
 ![Commit history](screenshots/History.png)
+
+### Workflows
+
+Run your own shell scripts after a Git action made in Pulse. Actions made from a terminal or another client do not start them.
+
+| Event | Runs after |
+| --- | --- |
+| Post Commit | a commit |
+| Post Push | a push |
+| Post Pull | a pull |
+| Post Merge | a merge |
+| Post Tag | a tag is created or moved |
+| Post Tag Push | a tag is pushed to `origin` |
+| Post Checkout | a branch switch |
+
+A workflow can follow more than one event, and runs once for each. Its **Execution** setting is *Ask to execute* (default), *Always* or *Never*; any workflow can also be started with **Run now**.
+
+Events whose action had nothing to do (an up-to-date pull, a switch to the current branch) are skipped unless **Run even without changes** is on.
+
+Scripts run in the project folder, with PowerShell on Windows and your login shell elsewhere. They receive `PULSE_EVENT` (the event name without spaces, such as `PostTagPush`), `PULSE_BRANCH`, `PULSE_COMMIT` and, for tag events, `PULSE_TAG`.
+
+Workflows are stored in the application data, never inside the repository, so cloning a repository cannot bring commands with it. They can be exported and imported as JSON; imported workflows set to *Always* are switched to *Ask to execute*.
 
 ### Git LFS
 
@@ -194,6 +240,11 @@ AI is used as an assistant for operations such as:
 - stash message generation
 - merged stash message generation
 - release tag and release message generation
+- planned commits
+- branch name suggestions
+- `.gitignore` proposals, from **File → AI .gitignore Assistant…**
+
+The language of generated messages is chosen in Settings, and AI can be switched off entirely.
 
 Git operations themselves remain explicit and under user control.
 
@@ -253,6 +304,13 @@ Run the Electron application against an existing build:
 npm start
 ```
 
+Check the Electron sources and run the tests:
+
+```bash
+npm run lint
+node --test tests/*.test.cjs
+```
+
 ## Tech stack
 
 - Electron
@@ -284,4 +342,4 @@ See [LICENSE](LICENSE) for the applicable license terms.
 
 If you find this project useful and want to support its development:
 
-[Buy me a coffee](https://buymeacoffee.com/achilleterb)
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/achilleterb)
