@@ -135,17 +135,19 @@ function createWorkflows() {
   })
 }
 
-async function workflowContext(directory, event) {
-  const [branch, commit] = await Promise.all([gitCurrentBranch(directory).catch(() => ''), runGit(directory, ['rev-parse', 'HEAD']).catch(() => '')])
-  return { event, branch: String(branch || '').trim(), commit: String(commit || '').trim() }
+// For a tag event the commit is the tagged one, which is not necessarily HEAD.
+async function workflowContext(directory, event, tag = '') {
+  const [branch, commit] = await Promise.all([gitCurrentBranch(directory).catch(() => ''), runGit(directory, ['rev-parse', tag ? `refs/tags/${tag}^{commit}` : 'HEAD']).catch(() => '')])
+  return { event, branch: String(branch || '').trim(), commit: String(commit || '').trim(), tag }
 }
 
-// Never fails the Git operation that raised the event.
-async function emitWorkflowEvent(event, directory) {
+// Never fails the Git operation that raised the event. `changed` is false when the action
+// had nothing to do: only workflows that ask for those runs are started then.
+async function emitWorkflowEvent(event, directory, { tag = '', changed = true } = {}) {
   try {
-    const workflows = workflowStore.list(directory).filter(workflow => workflow.event === event && workflow.mode !== 'never')
+    const workflows = workflowStore.list(directory).filter(workflow => workflow.events.includes(event) && workflow.mode !== 'never' && (changed || workflow.runUnchanged))
     if (!workflows.length) return
-    const context = await workflowContext(directory, event)
+    const context = await workflowContext(directory, event, tag)
     for (const workflow of workflows) workflowRunner.enqueue(directory, workflow, context, { confirm: workflow.mode === 'ask' })
   } catch (error) {
     serviceLog('ERROR', `[Workflows] ${event} could not start`, error)
@@ -153,6 +155,11 @@ async function emitWorkflowEvent(event, directory) {
 }
 
 const gitHead = directory => runGit(directory, ['rev-parse', 'HEAD']).catch(() => '')
+
+async function emitCheckoutEvent(before, directory) {
+  const changed = before !== String(await gitCurrentBranch(directory).catch(() => '') || '')
+  await emitWorkflowEvent('PostCheckout', directory, { changed })
+}
 
 function shellCommand() {
   if (process.platform === 'win32') return { file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command'], label: 'PS' }
@@ -1393,6 +1400,7 @@ ipcMain.handle('create-tag', async (_, { name, commit, message, annotated = true
     if (!tagMessage) throw new Error('The annotated tag message is empty')
     await runGit(currentDirectory, ['tag', '-a', tagName, target, '-m', tagMessage])
   } else await runGit(currentDirectory, ['tag', tagName, target])
+  void emitWorkflowEvent('PostTag', currentDirectory, { tag: tagName })
   return { ok: true }
 })
 ipcMain.handle('delete-tag', async (_, name) => {
@@ -1422,10 +1430,13 @@ ipcMain.handle('move-tag', async (_, { name, commit, push = false } = {}) => {
     await runGit(currentDirectory, ['tag', '-a', '-f', tagName, target, '-m', message || tagName])
   } else await runGit(currentDirectory, ['tag', '-f', tagName, target])
   sendOperationLog(`Moved tag ${tagName} to ${target}`)
+  const directory = currentDirectory
+  void emitWorkflowEvent('PostTag', directory, { tag: tagName })
   if (push) {
     sendOperationLog(`Force-pushing tag ${tagName} started`)
-    await runGitStreaming(['-C', currentDirectory, 'push', '--force', 'origin', `refs/tags/${tagName}`])
+    const output = await runGitStreaming(['-C', directory, 'push', '--porcelain', '--force', 'origin', `refs/tags/${tagName}`])
     sendOperationLog(`Force-pushing tag ${tagName} completed`)
+    void emitWorkflowEvent('PostTagPush', directory, { tag: tagName, changed: !tagAlreadyPushed(output) })
   }
   return { ok: true }
 })
@@ -1594,10 +1605,15 @@ async function runGitRemote(command) {
   sendOperationLog(`${command === 'pull' ? 'Pull' : 'Push'} completed`)
   return output || `${command} completed`
 }
+// `push --porcelain` flags a ref that was already on the remote with "=".
+const tagAlreadyPushed = output => /^=\t/m.test(String(output || ''))
+
 async function runGitRemoteTag(tagName) {
+  const directory = currentDirectory
   sendOperationLog(`Pushing tag ${tagName} started`)
-  const output = await runGitStreaming(['-C', currentDirectory, 'push', 'origin', tagName])
+  const output = await runGitStreaming(['-C', directory, 'push', '--porcelain', 'origin', `refs/tags/${tagName}`])
   sendOperationLog(`Pushing tag ${tagName} completed`)
+  void emitWorkflowEvent('PostTagPush', directory, { tag: tagName, changed: !tagAlreadyPushed(output) })
   return output || `Tag ${tagName} pushed`
 }
 ipcMain.handle('git-pull', async () => {
@@ -1612,7 +1628,7 @@ ipcMain.handle('git-pull', async () => {
     throw error
   }
   await publish('git-pull')
-  if (before !== await gitHead(directory)) void emitWorkflowEvent('PostPull', directory)
+  void emitWorkflowEvent('PostPull', directory, { changed: before !== await gitHead(directory) })
   return result
 })
 ipcMain.handle('git-push', async () => {
@@ -1627,7 +1643,7 @@ ipcMain.handle('git-push', async () => {
   const before = directory ? await remoteHead() : ''
   const result = await runGitRemote('push')
   await publish('git-push')
-  if (before !== await remoteHead()) void emitWorkflowEvent('PostPush', directory)
+  void emitWorkflowEvent('PostPush', directory, { changed: before !== await remoteHead() })
   return result
 })
 async function gitMergeState(directory) {
@@ -1684,7 +1700,7 @@ ipcMain.handle('git-merge', async (_, { source, stash = false } = {}) => {
   if (stashed) stashKept = !(await runGit(directory, ['stash', 'pop'], 60000).then(() => true).catch(() => false))
   sendOperationLog(`Merge of ${sourceName} completed`)
   await publish('git-merge')
-  if (!/already up to date/i.test(output)) void emitWorkflowEvent('PostMerge', directory)
+  void emitWorkflowEvent('PostMerge', directory, { changed: !/already up to date/i.test(output) })
   return { status: /already up to date/i.test(output) ? 'up-to-date' : 'merged', conflicts: [], stashKept }
 })
 ipcMain.handle('merge-resolve-file', async (_, { file, side } = {}) => {
@@ -1777,6 +1793,8 @@ ipcMain.handle('switch-branch', async (_, { target, newBranch, base, remote = fa
   const branchName = String(newBranch || '').trim()
   const switchTarget = String(target || '').trim()
   if (!branchName && !switchTarget) throw new Error('No branch selected')
+  const directory = currentDirectory
+  const before = String(await gitCurrentBranch(directory).catch(() => '') || '')
   if (stash) await runGit(currentDirectory, ['stash', 'push', '-u', '-m', `Auto stash before switching branches`], 60000)
   if (branchName) {
     const baseName = String(base || '').trim()
@@ -1793,6 +1811,7 @@ ipcMain.handle('switch-branch', async (_, { target, newBranch, base, remote = fa
     await runGit(currentDirectory, ['switch', switchTarget])
   }
   await publish('branch-switch')
+  void emitCheckoutEvent(before, directory)
   return { branch: await gitCurrentBranch(currentDirectory) }
 })
 ipcMain.handle('generate-branch-name', async () => {
@@ -1828,6 +1847,8 @@ ipcMain.handle('create-branch-from-changes', async (_, { name, base } = {}) => {
   if (!baseName) throw new Error('Select the branch to start from')
   await runGit(currentDirectory, ['check-ref-format', '--branch', branchName]).catch(() => { throw new Error(`"${branchName}" is not a valid branch name`) })
   if ((await runGit(currentDirectory, ['for-each-ref', '--format=%(refname:short)', `refs/heads/${branchName}`])).trim()) throw new Error(`Branch "${branchName}" already exists`)
+  const directory = currentDirectory
+  const before = String(await gitCurrentBranch(directory).catch(() => '') || '')
   const hasChanges = (await gitChanges(currentDirectory)).length > 0
   if (hasChanges) await runGit(currentDirectory, ['stash', 'push', '-u', '-m', `Auto stash before creating ${branchName}`], 60000)
   try {
@@ -1839,11 +1860,13 @@ ipcMain.handle('create-branch-from-changes', async (_, { name, base } = {}) => {
   if (hasChanges) {
     try { await runGit(currentDirectory, ['stash', 'pop'], 60000) } catch (error) {
       await publish('branch-switch')
+      void emitCheckoutEvent(before, directory)
       throw new Error(`Branch "${branchName}" was created, but the stashed changes could not be applied cleanly (they are still saved in the stash): ${error.message}`)
     }
   }
   sendOperationLog(`Created branch ${branchName} from ${baseName}${hasChanges ? ' carrying the working changes' : ''}`)
   await publish('branch-switch')
+  void emitCheckoutEvent(before, directory)
   return { branch: await gitCurrentBranch(currentDirectory) }
 })
 ipcMain.handle('delete-branch', async (_, name) => {
