@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import FileIcon from './FileIcon'
+import useDismiss from './useDismiss'
 
 // Pills read left to right in the order a working tree usually grows; statuses a
 // caller invents (LFS "Tracked", stash "Stashed") sort in after them.
@@ -54,19 +55,14 @@ function FilesTable({ changes, fileIndexing, query, onQueryChange, selected, exp
   const allFoldersExpanded = folderPaths.length > 0 && folderPaths.every(path => expanded.has(path))
   const someFolderExpanded = folderPaths.some(path => expanded.has(path))
 
+  const closeContextMenu = useCallback(() => setContextMenu(null), [])
+  const contextMenuRef = useDismiss(Boolean(contextMenu), closeContextMenu)
+
   useEffect(() => {
     if (!contextMenu) return undefined
-    const close = () => setContextMenu(null)
-    const closeOnKey = event => { if (event.key === 'Escape') close() }
-    document.addEventListener('click', close)
-    document.addEventListener('scroll', close, true)
-    document.addEventListener('keydown', closeOnKey)
-    return () => {
-      document.removeEventListener('click', close)
-      document.removeEventListener('scroll', close, true)
-      document.removeEventListener('keydown', closeOnKey)
-    }
-  }, [contextMenu])
+    document.addEventListener('scroll', closeContextMenu, true)
+    return () => document.removeEventListener('scroll', closeContextMenu, true)
+  }, [contextMenu, closeContextMenu])
 
   function openContextMenu(event, item) {
     event.preventDefault()
@@ -204,7 +200,7 @@ function FilesTable({ changes, fileIndexing, query, onQueryChange, selected, exp
         </div>
       </div>
       {body}
-      {contextMenu && addGitignoreEntry && <div className="file-context-menu" style={{ left: contextMenu.x, top: contextMenu.y }} onClick={event => event.stopPropagation()}>{requestDiscard && <><button type="button" className="danger-item" onClick={() => { setContextMenu(null); requestDiscard(contextMenu.type === 'folder' ? contextMenu.selectedPaths : [contextMenu.path]) }}>Discard changes in this {contextMenu.type}</button>{selected.size > 0 && <button type="button" className="danger-item" onClick={() => { setContextMenu(null); requestDiscard([...selected]) }}>Discard selected ({selected.size})</button>}<div className="menu-separator" /></>}<button type="button" onClick={() => { setContextMenu(null); addGitignoreEntry(contextMenu.type, contextMenu.path) }}>Ignore this {contextMenu.type}</button>{contextMenu.type === 'folder' && <button type="button" onClick={() => { setContextMenu(null); addGitignoreEntry('folder-any', contextMenu.path) }}>Ignore every “{String(contextMenu.path).replaceAll('\\', '/').split('/').pop()}” folder</button>}{contextMenu.extension && <button type="button" onClick={() => { setContextMenu(null); addGitignoreEntry('extension', contextMenu.extension) }}>Ignore {contextMenu.extension} files</button>}{contextMenu.selectedForIgnore && addGitignoreSelection && <button type="button" onClick={() => { setContextMenu(null); addGitignoreSelection(contextMenu.selectionEntries) }}>Ignore selected</button>}</div>}
+      {contextMenu && addGitignoreEntry && <div ref={contextMenuRef} className="file-context-menu" style={{ left: contextMenu.x, top: contextMenu.y }} onClick={event => event.stopPropagation()}>{requestDiscard && <><button type="button" className="danger-item" onClick={() => { setContextMenu(null); requestDiscard(contextMenu.type === 'folder' ? contextMenu.selectedPaths : [contextMenu.path]) }}>Discard changes in this {contextMenu.type}</button>{selected.size > 0 && <button type="button" className="danger-item" onClick={() => { setContextMenu(null); requestDiscard([...selected]) }}>Discard selected ({selected.size})</button>}<div className="menu-separator" /></>}<button type="button" onClick={() => { setContextMenu(null); addGitignoreEntry(contextMenu.type, contextMenu.path) }}>Ignore this {contextMenu.type}</button>{contextMenu.type === 'folder' && <button type="button" onClick={() => { setContextMenu(null); addGitignoreEntry('folder-any', contextMenu.path) }}>Ignore every “{String(contextMenu.path).replaceAll('\\', '/').split('/').pop()}” folder</button>}{contextMenu.extension && <button type="button" onClick={() => { setContextMenu(null); addGitignoreEntry('extension', contextMenu.extension) }}>Ignore {contextMenu.extension} files</button>}{contextMenu.selectedForIgnore && addGitignoreSelection && <button type="button" onClick={() => { setContextMenu(null); addGitignoreSelection(contextMenu.selectionEntries) }}>Ignore selected</button>}</div>}
     </div>
   )
 }
